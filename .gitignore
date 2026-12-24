@@ -1,0 +1,6 @@
+.env
+.env.*
+!.env.example
+.mda/
+.venv/
+__pycache__/
