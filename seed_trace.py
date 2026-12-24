@@ -4,7 +4,9 @@ from uuid import UUID
 
 from langsmith import Client, trace, tracing_context
 
-PROJECT = "trace-governance-demo-fixtures"
+
+def fixture_project(label: str) -> str:
+    return f"trace-governance-fixtures-{label}"
 
 
 class FixtureTimeout(TimeoutError):
@@ -12,7 +14,9 @@ class FixtureTimeout(TimeoutError):
 
 
 def seed_trace(client: Client, label: str) -> UUID:
-    with tracing_context(enabled=True, client=client, project_name=PROJECT):
+    with tracing_context(
+        enabled=True, client=client, project_name=fixture_project(label)
+    ):
         try:
             with trace("support-agent", inputs={"fixture": label}) as root:
                 with trace(
@@ -52,7 +56,9 @@ def main() -> None:
         trace_id = seed_trace(client, args.label)
     finally:
         client.close()
-    print(f"Workspace: {workspace}\nProject: {PROJECT}\nTrace ID: {trace_id}")
+    print(
+        f"Workspace: {workspace}\nProject: {fixture_project(args.label)}\nTrace ID: {trace_id}"
+    )
 
 
 if __name__ == "__main__":

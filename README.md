@@ -1,62 +1,63 @@
-# Governed trace debugger
+# Governed LangSmith trace debugger
 
-Run the same deep agent in local Studio and on LangSmith SaaS Agent Server. Both runs call the real LangSmith Remote MCP through Tool Gateway. The only tool configuration that changes is the kit UUID: the laptop uses the dev kit, and the hosted Agent Server uses the production kit. Run the demo with **two isolated US LangSmith Cloud workspaces and synthetic traces only**. The production demo workspace stands in for production; do not use customer traces or live production credentials for the walkthrough.
+Run the same [open-source Deep Agent](https://docs.langchain.com/oss/python/deepagents/overview) in local Studio and on LangSmith SaaS Agent Server. Both call the real LangSmith Remote MCP through Tool Gateway. **Use one dedicated US Cloud LangSmith workspace for everything, with synthetic traces only.** “Prod-demo” is the hosted side of the demo, not a connection to a production system.
 
 | | Local Studio | Hosted Studio |
 | --- | --- | --- |
-| Agent Server | `mda dev` on the laptop | LangSmith SaaS Serverless Agent Server |
-| Tool Gateway endpoint | Dev workspace's `trace-debugger-dev` kit | Production demo workspace's `trace-debugger-prod` kit |
-| Gateway caller | Developer's dev-only LangSmith personal access token | Deployment's platform-issued runtime key and the verified Studio caller's identity |
-| Upstream caller | Developer's dev-only LangSmith OAuth account | Signed-in user's LangSmith OAuth account for that workspace |
+| Runtime | `langgraph dev` on loopback | LangSmith SaaS Agent Server |
+| Tool kit | `trace-debugger-dev` | `trace-debugger-prod` |
+| Gateway identity | Dev tester's personal access token | Server-side deployment runtime key plus the verified Studio user's LangSmith identity |
+| Remote MCP OAuth | Dev tester's connected account | Hosted tester's own connected account |
+| Fixture project | `trace-governance-fixtures-dev` | `trace-governance-fixtures-prod-demo` |
+| Agent trace project | `trace-governance-agent-dev` | `trace-governance-agent-prod-demo` (or the deployment's tracing project) |
 
 `Studio → Agent Server → Deep Agent → Tool Gateway kit → LangSmith Remote MCP → traces`
 
-Tool Gateway stores each user's upstream OAuth connection. Neither agent configuration contains an upstream token, shared credential, or profile. Use signed-in Studio sessions for the demo; do not connect an agent-owned credential or schedule the agent. Local Studio uses the developer's configured account for Tool Gateway calls, not a separate identity for everyone who opens the local server. Keep the local server on loopback.
+## 1. Platform team: set up the workspace
 
-## 1. Platform team: set up two kits
+1. In the demo workspace, register `https://api.smith.langchain.com/mcp` in Tool Gateway as **LangSmith Traces**, with **Automatic OAuth**. Have an authorized setup user connect so Tool Gateway can discover the tools. Create the two kits with `list_projects` and `fetch_runs` from that server, and copy each kit UUID from its regular MCP URL. Use the exact server name: the kit exposes `langsmith_traces_list_projects` and `langsmith_traces_fetch_runs`.
+2. Use separate dev and hosted testers whose OAuth accounts have access only to this demo workspace. Select that workspace during OAuth consent. Neither tester needs credentials for or access to real production systems. In this workspace, pre-create and tag the hosted fixture and agent-trace projects `Environment=prod-demo`. Apply a [LangSmith access policy](https://docs.langchain.com/langsmith/abac) to deny the dev tester `projects:read` and `runs:read` on those tagged projects. Give the dev tester read and trace-write access to the dev projects and give the hosted tester read access to the hosted fixture. If SaaS creates a different deployment tracing project, tag and restrict that project too. Keep the dev tester out of roles that can change those controls. **Kits curate tools; they do not isolate data.** If your workspace cannot enforce project-scoped access, use synthetic data only and don't present the dev/hosted split as access isolation.
+3. Under **Tools → Usage**, enable **Record tool call traces**. This records independent call metadata in the `tool-gateway` project in the same workspace; grant its read access only to the people who need it. The sample also forwards current trace headers for nested Gateway spans, provided the calling key can write to that agent project. Prepare a disabled Tool Gateway **Block** policy on `fetch_runs` for the demo caller(s). Do not apply it outside the demo workspace.
 
-You need Tool Gateway enabled in both workspaces, workspace admins to create kits and policies, and Managed Agents deploy access in the production demo workspace. The sample uses a [LangSmith Gateway model](https://docs.langchain.com/langsmith/managed-agents-agent-definition#use-llm-gateway); enable Gateway Credits or choose an available LLM Gateway model in `agent.py` before running either copy.
+## 2. Develop in local Studio
 
-1. In **each workspace**, open **Tools → MCP servers** and register `https://api.smith.langchain.com/mcp` as a workspace server named **LangSmith Traces**, using **OAuth → Automatic OAuth**. Connect a user with access to the intended workspace. During consent, select the matching workspace; if the login also has production access, use a separate dev-only user for the local walkthrough.
-2. Under **Tools → Tool kits**, create a workspace kit with `list_projects` and `fetch_runs` from that server. Name it `trace-debugger-dev` in dev and `trace-debugger-prod` in the hosted workspace. Copy each kit UUID from its MCP URL. Use the regular MCP URL, not search mode.
-3. Grant developers access only to the dev workspace and the dev identity only to dev data. Grant hosted users the minimum upstream trace permissions they need. A kit **curates** what the agent sees; it is not a permission boundary. Use [Tool Gateway policies](https://docs.langchain.com/langsmith/tool-gateway-policies) to block disallowed actions and upstream LangSmith workspace/project permissions to scope the data. The prompt is not an access control either.
-4. In both demo workspaces, turn on **Tools → Usage → Record tool call traces** so you can verify the kit ID, effective identity, and outcome. For the policy step, prepare a disabled **Block** policy for `fetch_runs` on **LangSmith Traces** scoped to the demo caller(s). Only enable it in the isolated demo workspace.
-
-## 2. Developer: start in local Studio
-
-From this sample directory, install Python 3.13 and `uv`, then run `uv sync --locked`. Copy `.env.example` to `.env`, fill in the **dev** workspace and kit UUIDs, and supply a dev-only LangSmith personal access token as `LANGSMITH_API_KEY` from your secret manager. Do not put any production token in the file or the shell. Start the agent:
+Use Python 3.13 and `uv`. Run `uv sync --locked`, copy `.env.example` to `.env`, and fill in the shared demo workspace UUID, **dev** kit UUID, a dev tester's personal `LANGSMITH_API_KEY`, and a dev model key (`OPENAI_API_KEY` for the default model). Leave `TRACE_MODE=local`. Don't load a release credential or a hosted runtime key on your laptop. Anyone who can reach the local server can use its configured dev identity, so keep it on loopback.
 
 ```sh
 uv run --locked --env-file .env python seed_trace.py dev
-uv run --locked mda dev --hostname 127.0.0.1
+uv run --locked langgraph dev --host 127.0.0.1
 ```
 
-The seed command writes one synthetic failed trace with two child runs to `trace-governance-demo-fixtures` and prints its trace ID. Use a dev user allowed to write to that fixture project. If you also want the *agent's local runs* recorded in LangSmith, first create the agent record for `trace-debugger` in the dev workspace; that isn't required to read the seeded trace from Studio.
+Open the Studio URL printed by `langgraph dev`. Connect the dev tester's LangSmith OAuth account in the demo workspace when prompted, then retry. Use the seed command's project and trace ID:
 
-Open the Studio URL printed by `mda dev` and send this prompt, replacing `<trace-id>`:
+> In project `<project>`, investigate trace `<trace-id>`. Find the first failing child span, explain what the trace proves, and suggest a fix and verification step. Report the fixture label, trace ID, and failing span ID.
 
-> In the `trace-governance-demo-fixtures` project, investigate trace `<trace-id>`. Find the first failing child run, explain what the trace proves, and suggest a fix and a verification step. Report the fixture label and cite the trace and span IDs.
+The trace contains a successful `classify-request` span and a synthetic `shipment-lookup` timeout at 250 ms.
 
-If Studio returns a connection link, complete OAuth for the **dev** workspace, then retry. You should see a real `fetch_runs` call, a successful `classify-request` span, and a `shipment-lookup` timeout after 250 ms. Check **Tools → Usage** for the dev kit, your dev identity, and a successful call. Repeat with the block policy enabled and show the blocked outcome for the same tool, with no code change. Turn the demo policy back off when finished.
+## 3. Deploy the same code to LangSmith Agent Server
 
-## 3. Platform team: deploy the same code to SaaS
+Use the standard [Deploy to Cloud](https://docs.langchain.com/langsmith/deploy-to-cloud) workflow in the **same workspace**, pointing to `langgraph.json`. If deploying from GitHub, grant LangSmith's `hosted-langserve` app repository access; Robin's GitHub app does not grant deployment access. Use the default LangSmith authentication for hosted Studio. Set these deployment variables and secrets on the server, not in the local `.env`:
 
-Use a separate, authorized release environment, not the developer's laptop or `.env`. Check out the same reviewed revision. Create a release-only env file with `LANGSMITH_ENDPOINT=https://api.smith.langchain.com`, the **production demo** `LANGSMITH_WORKSPACE_ID`, and the `TRACE_TOOL_KIT_ID` for `trace-debugger-prod`. Remove shell overrides from dev. Supply the deployment credential through the release environment's secret manager; `LANGSMITH_API_KEY` authenticates the deploy, but is not uploaded as a user-managed runtime secret. The platform injects the runtime key.
+| Setting | Value |
+| --- | --- |
+| `TRACE_MODE` | `hosted` |
+| `TRACE_TOOL_KIT_ID` | UUID of `trace-debugger-prod` |
+| `LANGSMITH_ENDPOINT` / `LANGSMITH_WORKSPACE_ID` | `https://api.smith.langchain.com` / same demo workspace UUID |
+| `LANGSMITH_TRACING` / `LANGSMITH_PROJECT` | `true` / `trace-governance-agent-prod-demo` |
+| `OPENAI_API_KEY` | Hosted model secret (for default `TRACE_MODEL`) |
 
-```sh
-uv sync --locked
-uv run --locked mda deploy --name trace-debugger --env-file .env.release
-```
+Let SaaS provide `LANGSMITH_API_KEY` as the deployment runtime key. Do not override it with a personal or deployer key: Tool Gateway ignores delegation headers on personal keys. Use a deployment whose runtime key permits selecting Agent Auth credentials. The graph factory checks the platform tenant against the configured workspace and reads the canonical `ls_user_id` from Agent Server's authenticated Studio user, not from graph input or a client-supplied identity header. Tool Gateway resolves `langsmith:<ls_user_id>` in that workspace to the user's Agent Auth principal. Missing identity fails closed; no shared credential is configured.
 
-Separately, from an approved environment with a fixture writer key for the production demo workspace, run `uv run --locked --env-file .env.release python seed_trace.py prod-demo`. Do not reuse or grant access to the release credential just to seed the fixture. Open the deployment's **Chat in Studio** link as a real hosted tester with trace access, connect that tester's OAuth account for this workspace, and repeat the same prompt with the hosted trace ID. Verify the `prod-demo` label, the production kit UUID, and that **Acting as** is the tester, not the deployer or the agent.
+From an authorized environment, use a fixture writer key for the **same workspace** and run `uv run --locked --env-file .env.fixture python seed_trace.py prod-demo`. Do not seed with the hosted runtime key. Open this deployment in Studio as the hosted tester, complete Tool Gateway's connect prompt with that tester's restricted account, and run the same prompt with the hosted fixture project and trace ID. Keep OAuth links private, and do not share demo threads. For a production app, design [thread authorization](https://docs.langchain.com/langsmith/resource-auth) and [connect-link verification](https://docs.langchain.com/langsmith/agent-auth-verify-page) before using this pattern with real data.
 
-### What to show live
+## 4. Verify live
 
 | Check | Evidence |
 | --- | --- |
-| Local tools are real | The agent finds the dev trace's failed child span; Usage shows a dev-kit call with the developer as caller |
-| Production is isolated | The developer can read the dev fixture, but the hosted fixture ID is not found or authorized under the dev identity. The same prompt with the hosted fixture ID works in hosted Studio for an authorized user |
-| Access follows the user | Try hosted Studio as another authorized Studio tester without upstream access to the fixture project. The tester should see a request to connect their account if unconnected, or an upstream denial or no trace if connected without access. A successful response under the first tester's connection is a failure |
-| Platform policy is enforced | Block `fetch_runs` for the dev demo caller and retry. The tool can still be listed, but Usage should show **Blocked by policy**, and the agent must not invent an analysis |
+| All traces land in one workspace | Find both fixture traces, both agent runs, and the Gateway entries in `tool-gateway` in that workspace. Check for a Gateway child span under the tool call too. |
+| Local tools are real | Local Studio returns the dev fixture's failing span. Usage identifies the dev kit and dev tester. |
+| Same-workspace isolation | Local Studio and a direct LangSmith read as the dev tester can't retrieve the hosted fixture. The authorized hosted tester can. Test both routes so a kit or prompt can't be mistaken for access control. |
+| Hosted credentials follow the caller | Use two separate hosted Studio sessions/threads. A second tester without the first tester's connection or permissions must be asked to connect or receive no trace. Verify **Acting as** shows the current tester, not the deployer or the other tester. |
+| Security can block the call centrally | Enable the demo Block policy, retry the same permitted request, and confirm **Blocked by policy** in Usage without changing code. Disable the policy afterward. |
 
-Tool Gateway traces record tool-call metadata, not inputs or outputs. The agent's own trace and chat may contain trace data returned by MCP; review their access and retention before using this pattern with real production data. Hosted Studio also has workspace-level thread visibility. Use an appropriate [end-user identity and thread isolation design](https://docs.langchain.com/langsmith/managed-agents-identity) before adapting this sample to a multi-user app outside Studio.
+Gateway trace records contain metadata, not tool arguments or results. Agent traces and Studio chat can contain retrieved data or one-time connect links; keep this workspace and its traces restricted. The hosted deployment, OAuth flow, and live access and Gateway policies are walkthrough checks, not part of the credential-free test suite.

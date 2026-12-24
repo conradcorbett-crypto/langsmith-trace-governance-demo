@@ -1,6 +1,6 @@
 .env
 .env.*
 !.env.example
-.mda/
+.langgraph_api/
 .venv/
 __pycache__/
