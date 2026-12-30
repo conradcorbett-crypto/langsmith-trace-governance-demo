@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+!.env.production.example
+*.egg-info/
 .langgraph_api/
 .venv/
 __pycache__/
