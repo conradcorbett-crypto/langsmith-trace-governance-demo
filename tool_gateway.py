@@ -7,14 +7,13 @@ import httpx
 from langsmith.run_helpers import get_current_run_tree
 
 ENDPOINT = "https://api.smith.langchain.com"
-TOOL = "demo_docs_search_docs_by_lang_chain"
 
 
 class GatewayError(RuntimeError):
     pass
 
 
-class SearchResult(TypedDict):
+class ToolResult(TypedDict):
     outcome: str
     result: str
 
@@ -37,7 +36,7 @@ def _mcp_body(response: httpx.Response) -> dict:
     return body
 
 
-async def search_docs(query: str) -> SearchResult:
+async def call_tool(name: str, arguments: dict) -> ToolResult:
     try:
         workspace = UUID(os.environ["LANGSMITH_WORKSPACE_ID"])
         kit = UUID(os.environ["TRACE_TOOL_KIT_ID"])
@@ -67,7 +66,10 @@ async def search_docs(query: str) -> SearchResult:
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "tools/call",
-                    "params": {"name": TOOL, "arguments": {"query": query}},
+                    "params": {
+                        "name": name,
+                        "arguments": {**arguments, "workspace_id": str(workspace)},
+                    },
                 },
             )
         body = _mcp_body(response)
@@ -96,5 +98,5 @@ async def search_docs(query: str) -> SearchResult:
     )
     text = text or json.dumps(result.get("structuredContent", content))
     if result.get("isError"):
-        raise GatewayError(f"Docs search failed: {text}")
+        raise GatewayError(f"LangSmith MCP tool failed: {text}")
     return {"outcome": "Allowed", "result": text}
