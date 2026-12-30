@@ -10,7 +10,7 @@ INSTRUCTIONS = Path(__file__).with_name("instructions.md").read_text(encoding="u
 
 
 async def make_graph(runtime: ServerRuntime):
-    tools = await gateway_tools(runtime.user) if runtime.execution_runtime else []
+    tools = await gateway_tools() if runtime.execution_runtime else []
     return create_deep_agent(
         model=os.environ.get("TRACE_MODEL", "openai:gpt-4.1-mini"),
         tools=tools,

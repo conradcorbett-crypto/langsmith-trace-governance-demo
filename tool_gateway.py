@@ -1,22 +1,18 @@
 import json
 import os
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from langchain_core.tools import StructuredTool, ToolException
-from langgraph_sdk.auth import is_studio_user
 from langsmith.run_helpers import get_current_run_tree
 
 ENDPOINT = "https://api.smith.langchain.com"
-ALLOWED_TOOLS = {"langsmith_traces_list_projects", "langsmith_traces_fetch_runs"}
+ALLOWED_TOOLS = {"trace_debugger_list_projects", "trace_debugger_fetch_runs"}
 
 
-def gateway_target(user):
+def gateway_target():
     workspace = UUID(os.environ["LANGSMITH_WORKSPACE_ID"])
     kit = UUID(os.environ["TRACE_TOOL_KIT_ID"])
-    mode = os.environ["TRACE_MODE"]
-    tenant = os.environ.get("LANGSMITH_TENANT_ID")
     if os.environ.get("LANGSMITH_ENDPOINT", ENDPOINT) != ENDPOINT:
         raise ValueError("This demo uses the US LangSmith Cloud endpoint.")
     headers = {
@@ -25,20 +21,18 @@ def gateway_target(user):
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": "2025-06-18",
     }
-    if mode == "hosted" and tenant and UUID(tenant) == workspace:
-        studio = is_studio_user(user) or getattr(user, "kind", None) == "StudioUser"
-        if not studio or not getattr(user, "is_authenticated", False):
-            raise PermissionError("Hosted tool calls require a signed-in Studio user.")
-        try:
-            subject = UUID(user.ls_user_id)
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise PermissionError(
-                "Agent Server did not verify a LangSmith user ID."
-            ) from exc
-        headers["X-LangSmith-Identity"] = f"langsmith:{subject}"
-    elif mode != "local" or tenant:
-        raise PermissionError("Runtime mode and Agent Server workspace do not match.")
     return f"{ENDPOINT}/v1/managed-tools/kits/{kit}/mcp", headers
+
+
+def _gateway_error(status, body):
+    detail = body.get("detail") if isinstance(body, dict) else None
+    remedy = body.get("remedy") if isinstance(body, dict) else None
+    parts = [f"Tool Gateway request failed (HTTP {status})."]
+    if detail:
+        parts.append(str(detail))
+    if remedy:
+        parts.append(str(remedy))
+    return " ".join(parts)
 
 
 async def mcp_request(url, headers, method, params=None):
@@ -49,29 +43,17 @@ async def mcp_request(url, headers, method, params=None):
             body = response.json()
         except (httpx.RequestError, ValueError) as exc:
             raise ToolException("Tool Gateway did not return a JSON response.") from exc
-    if response.status_code == 428:
-        links = []
-        for credential in body.get("credentials", []):
-            link = credential.get("verification_url", "")
-            parsed = urlsplit(link)
-            if parsed.scheme == "https" and parsed.netloc in {
-                "smith.langchain.com",
-                "api.smith.langchain.com",
-            }:
-                links.append(link)
-        if links:
-            raise ToolException("Connect your account, then retry: " + " ".join(links))
+    if response.status_code == 409:
         raise ToolException(
-            "Your Tool Gateway account needs a connection. No sign-in link was returned."
+            "Tool Gateway needs an admin to connect this agent's account for "
+            "the MCP server, then retry."
         )
     if response.status_code == 403 and body.get("code") == "tool_call_blocked":
         raise ToolException(
             "Tool Gateway blocked this call. Check Usage for the matching policy."
         )
     if not response.is_success or "result" not in body:
-        raise ToolException(
-            f"Tool Gateway request failed (HTTP {response.status_code})."
-        )
+        raise ToolException(_gateway_error(response.status_code, body))
     return body["result"]
 
 
@@ -100,8 +82,8 @@ def bind_tool(spec, url, headers):
     )
 
 
-async def gateway_tools(user):
-    url, headers = gateway_target(user)
+async def gateway_tools():
+    url, headers = gateway_target()
     tools = []
     cursor = None
     while True:
@@ -118,6 +100,6 @@ async def gateway_tools(user):
             break
     if {tool.name for tool in tools} != ALLOWED_TOOLS:
         raise ValueError(
-            "Configure both LangSmith Traces tools in this kit, then refresh it."
+            "Configure both Trace Debugger tools in this kit, then refresh it."
         )
     return tools

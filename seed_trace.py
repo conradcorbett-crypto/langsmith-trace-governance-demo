@@ -4,21 +4,19 @@ from uuid import UUID
 
 from langsmith import Client, trace, tracing_context
 
-
-def fixture_project(label: str) -> str:
-    return f"trace-governance-fixtures-{label}"
+FIXTURE_PROJECT = "trace-governance-fixtures"
 
 
 class FixtureTimeout(TimeoutError):
     pass
 
 
-def seed_trace(client: Client, label: str) -> UUID:
+def seed_trace(client: Client) -> UUID:
     with tracing_context(
-        enabled=True, client=client, project_name=fixture_project(label)
+        enabled=True, client=client, project_name=FIXTURE_PROJECT
     ):
         try:
-            with trace("support-agent", inputs={"fixture": label}) as root:
+            with trace("support-agent", inputs={"fixture": "demo"}) as root:
                 with trace(
                     "classify-request", inputs={"request": "delivery status"}
                 ) as span:
@@ -37,8 +35,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Write one synthetic failure to LangSmith."
     )
-    parser.add_argument("label", choices=("dev", "prod-demo"))
-    args = parser.parse_args()
     try:
         workspace = UUID(os.environ.get("LANGSMITH_WORKSPACE_ID", ""))
     except ValueError:
@@ -53,12 +49,10 @@ def main() -> None:
         auto_batch_tracing=False,
     )
     try:
-        trace_id = seed_trace(client, args.label)
+        trace_id = seed_trace(client)
     finally:
         client.close()
-    print(
-        f"Workspace: {workspace}\nProject: {fixture_project(args.label)}\nTrace ID: {trace_id}"
-    )
+    print(f"Workspace: {workspace}\nProject: {FIXTURE_PROJECT}\nTrace ID: {trace_id}")
 
 
 if __name__ == "__main__":

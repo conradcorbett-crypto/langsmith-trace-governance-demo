@@ -6,12 +6,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-from langgraph_api.auth.custom import normalize_user
-from langgraph_api.auth.studio_user import StudioUser
 from langsmith import Client
 
 from agent import make_graph
-from seed_trace import fixture_project, seed_trace
+from seed_trace import FIXTURE_PROJECT, seed_trace
 from tool_gateway import ALLOWED_TOOLS, bind_tool, gateway_target, gateway_tools
 
 
@@ -22,41 +20,33 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
         self.env = {
             "LANGSMITH_WORKSPACE_ID": self.workspace,
             "TRACE_TOOL_KIT_ID": self.kit,
-            "LANGSMITH_API_KEY": "fake-key",
-            "TRACE_MODE": "local",
+            "LANGSMITH_API_KEY": "fake-local-key",
         }
 
-    def test_delegates_only_from_verified_hosted_user(self):
+    def test_local_and_production_share_the_same_kit_url(self):
         with patch.dict(os.environ, self.env, clear=True):
-            _, headers = gateway_target(None)
-            self.assertEqual(headers["X-Tenant-Id"], self.workspace)
-            self.assertNotIn("X-LangSmith-Identity", headers)
-            os.environ.update(TRACE_MODE="hosted", LANGSMITH_TENANT_ID=self.workspace)
-            with self.assertRaises(PermissionError):
-                gateway_target(
-                    SimpleNamespace(is_authenticated=True, ls_user_id=str(uuid4()))
-                )
-            user = StudioUser("test-user", is_authenticated=True)
-            with self.assertRaises(PermissionError):
-                gateway_target(user)
-            user.ls_user_id = str(uuid4())
-            _, headers = gateway_target(normalize_user(user.dict()))
-            self.assertEqual(
-                headers["X-LangSmith-Identity"], f"langsmith:{user.ls_user_id}"
-            )
-            os.environ["TRACE_MODE"] = "local"
-            with self.assertRaises(PermissionError):
-                gateway_target(user)
-            os.environ.update(TRACE_MODE="hosted", LANGSMITH_TENANT_ID=str(uuid4()))
-            with self.assertRaises(PermissionError):
-                gateway_target(user)
+            local_url, local_headers = gateway_target()
+        production = {
+            **self.env,
+            "LANGSMITH_API_KEY": "fake-production-key",
+        }
+        with patch.dict(os.environ, production, clear=True):
+            production_url, production_headers = gateway_target()
+        self.assertEqual(local_url, production_url)
+        self.assertEqual(
+            local_url,
+            f"https://api.smith.langchain.com/v1/managed-tools/kits/{self.kit}/mcp",
+        )
+        self.assertEqual(local_headers["X-Tenant-Id"], self.workspace)
+        self.assertEqual(production_headers["X-Tenant-Id"], self.workspace)
+        self.assertEqual(local_headers["X-Api-Key"], "fake-local-key")
+        self.assertEqual(production_headers["X-Api-Key"], "fake-production-key")
+        self.assertNotIn("X-LangSmith-Identity", local_headers)
+        self.assertNotIn("X-LangSmith-Identity", production_headers)
+        self.assertNotIn("X-LangSmith-Profile", local_headers)
+        self.assertNotIn("X-LangSmith-Profile", production_headers)
 
-    async def test_tool_calls_use_each_callers_identity_and_report_blocks(self):
-        users = []
-        for name in ("tester-1", "tester-2"):
-            user = StudioUser(name, is_authenticated=True)
-            user.ls_user_id = str(uuid4())
-            users.append(user)
+    async def test_tool_calls_report_blocks_and_missing_agent_connections(self):
         seen = []
         specs = [
             {"name": name, "inputSchema": {"type": "object", "properties": {}}}
@@ -68,16 +58,19 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
             body = json.loads(request.content)
             if body["method"] == "tools/list":
                 return httpx.Response(200, json={"result": {"tools": specs}})
-            return httpx.Response(403, json={"code": "tool_call_blocked"})
+            if body["params"]["name"] == "trace_debugger_list_projects":
+                return httpx.Response(403, json={"code": "tool_call_blocked"})
+            return httpx.Response(
+                409,
+                json={
+                    "detail": "agent has no credential",
+                    "remedy": "Ask a workspace admin to connect it",
+                },
+            )
 
         client = httpx.AsyncClient
-        env = {
-            **self.env,
-            "TRACE_MODE": "hosted",
-            "LANGSMITH_TENANT_ID": self.workspace,
-        }
         with (
-            patch.dict(os.environ, env, clear=True),
+            patch.dict(os.environ, self.env, clear=True),
             patch(
                 "tool_gateway.httpx.AsyncClient",
                 side_effect=lambda **kw: client(
@@ -90,23 +83,49 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                 "langsmith-trace": "parent",
                 "baggage": "project=demo",
             }
-            discovered = [await gateway_tools(user) for user in users]
-            for tools in discovered:
-                self.assertEqual({tool.name for tool in tools}, ALLOWED_TOOLS)
-                self.assertIn("blocked", await tools[0].ainvoke({}))
-        principals = [f"langsmith:{user.ls_user_id}" for user in users]
-        self.assertEqual(
-            [r.headers["X-LangSmith-Identity"] for r in seen], principals * 2
-        )
+            tools = {tool.name: tool for tool in await gateway_tools()}
+            self.assertEqual(set(tools), ALLOWED_TOOLS)
+            blocked = await tools["trace_debugger_list_projects"].ainvoke({})
+            missing = await tools["trace_debugger_fetch_runs"].ainvoke({})
+        self.assertIn("blocked", blocked)
+        self.assertIn("admin", missing)
         self.assertTrue(all(r.headers["X-Tenant-Id"] == self.workspace for r in seen))
+        self.assertTrue(all("X-LangSmith-Identity" not in r.headers for r in seen))
         self.assertEqual(
             [r.headers.get("langsmith-trace") for r in seen],
-            [None, None, "parent", "parent"],
+            [None, "parent", "parent"],
         )
+
+    async def test_gateway_errors_include_detail_and_remedy(self):
+        def reply(_request):
+            return httpx.Response(
+                404,
+                json={
+                    "detail": "tool kit was not found in this workspace",
+                    "remedy": "Use a tool kit ID from this workspace",
+                },
+            )
+
+        client = httpx.AsyncClient
+        with (
+            patch.dict(os.environ, self.env, clear=True),
+            patch(
+                "tool_gateway.httpx.AsyncClient",
+                side_effect=lambda **kw: client(
+                    transport=httpx.MockTransport(reply), **kw
+                ),
+            ),
+        ):
+            with self.assertRaises(Exception) as raised:
+                await gateway_tools()
+        message = str(raised.exception)
+        self.assertIn("HTTP 404", message)
+        self.assertIn("tool kit was not found in this workspace", message)
+        self.assertIn("Use a tool kit ID from this workspace", message)
 
     async def test_introspection_and_execution_have_the_same_topology(self):
         read = SimpleNamespace(execution_runtime=None)
-        run = SimpleNamespace(execution_runtime=True, user=None)
+        run = SimpleNamespace(execution_runtime=True)
         tool = bind_tool(
             {"name": "test_tool", "inputSchema": {"type": "object"}}, "unused", {}
         )
@@ -120,7 +139,7 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
             read_graph = (await make_graph(read)).get_graph()
             load_tools.assert_not_called()
             run_graph = (await make_graph(run)).get_graph()
-            load_tools.assert_awaited_once_with(None)
+            load_tools.assert_awaited_once_with()
         self.assertEqual(read_graph.nodes.keys(), run_graph.nodes.keys())
         self.assertEqual(read_graph.edges, run_graph.edges)
 
@@ -134,7 +153,7 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                 api_key="fake", workspace_id=self.workspace, auto_batch_tracing=False
             )
             try:
-                trace_id = seed_trace(client, "prod-demo")
+                trace_id = seed_trace(client)
             finally:
                 client.close()
         created = {
@@ -151,4 +170,8 @@ class DemoTests(unittest.IsolatedAsyncioTestCase):
                 for call in update_run.call_args_list
             )
         )
-        self.assertNotEqual(fixture_project("dev"), fixture_project("prod-demo"))
+        self.assertEqual(FIXTURE_PROJECT, "trace-governance-fixtures")
+
+
+if __name__ == "__main__":
+    unittest.main()
