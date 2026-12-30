@@ -1,0 +1,93 @@
+langgraph.production.json
+  s_9a6d59ea9402ec::t_fa9ec45d46051f 1-6,8
+  s_9a6d59ea9402ec::t_287356c9cdfccc 7
+trace_governance_demo.egg-info/PKG-INFO
+  s_9a6d59ea9402ec::t_f4adfccb712f31 1-10
+trace_governance_demo.egg-info/SOURCES.txt
+  s_9a6d59ea9402ec::t_f4adfccb712f31 1-10
+instructions.md
+  s_9a6d59ea9402ec::t_da54e7b4e3d2ca 9
+tool_gateway.py
+  s_792ec0cb47719f::t_2633e6828eab52 10
+  s_9a6d59ea9402ec::t_f124f7f578c501 13,27-37,46,48-49,56,85-86
+  s_792ec0cb47719f::t_5fea42a8ca8d3c 103
+trace_governance_demo.egg-info/dependency_links.txt
+  s_9a6d59ea9402ec::t_f4adfccb712f31 1
+agent.py
+  s_9a6d59ea9402ec::t_498ef889da5ed4 13
+trace_governance_demo.egg-info/requires.txt
+  s_9a6d59ea9402ec::t_f4adfccb712f31 1-6
+README.md
+  s_53594b3e972c4e::t_3a553e0bc39976 1,6-8,10,16-19,21,25,31-33,35,37,39,41,45-52,61-68,70-72,74-76,81,85,89,91,95,97,99,107-108,110,112,114-117,121-122,125,132-133,135,137-138,140-141,174-175,182-183,185,187,190,192,194-196,198,201-209,211-214,220
+  s_9a6d59ea9402ec::t_07fa594983bb21 3-5,9,11-15,20,26-30,34,36,38,40,42-44,53-56,58,60,69,73,77,84,86-88,90,92-94,96,98,100-106,119,123-124,126-131,136,139,147,149,151,153,155,157,159,161,163,165,171,176-181,184,186,188-189,191,193,197,199-200,210,216-219
+  s_9a6d59ea9402ec::t_5b178ef53b5230 57,59
+  s_792ec0cb47719f::t_c561c3ce64dfdb 78-80,82
+  s_9a6d59ea9402ec::t_571bc62ff9441f 167-169,173
+  s_53594b3e972c4e::t_01f642dfad2246 134
+  s_9a6d59ea9402ec::t_83bfef3e24ba40 166
+  s_9a6d59ea9402ec::t_2ab06f95ca8ced 170
+  s_9a6d59ea9402ec::t_438e65bfb152db 172
+pyproject.toml
+  s_9a6d59ea9402ec::t_5eb1dc96e06acb 1-4,18-19
+  s_9a6d59ea9402ec::t_c833ae9a95f58e 20
+test_demo.py
+  s_9a6d59ea9402ec::t_5b33a57e917b31 12,23,26,28-47,49,61-69,73,86-91,93,96,99-125,128,142,156,173-177
+production.env
+  s_9a6d59ea9402ec::t_1a1e5502e05f07 3-4
+  s_9a6d59ea9402ec::t_26f7ccbe22fc97 1-2
+  s_9a6d59ea9402ec::t_a2614e3e8cd5db 5
+trace_governance_demo.egg-info/top_level.txt
+  s_9a6d59ea9402ec::t_f4adfccb712f31 1-3
+seed_trace.py
+  s_9a6d59ea9402ec::t_b289da70c92b6f 7,14,16,19,52,55
+.env.example
+  s_9a6d59ea9402ec::t_44e65d4ff8e823 8
+  s_6c663044254e50::t_23957038b920b4 4-5
+uv.lock
+  s_9a6d59ea9402ec::t_d2e92d6a42d582 2,1447
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12fc4e12dc618fbd2b3658248084464985d70ee2",
+  "prompts": {},
+  "humans": {
+    "h_e0649daf4c2899": {
+      "author": "Conrad Corbett <conrad.corbett@langchain.dev>"
+    }
+  },
+  "sessions": {
+    "s_53594b3e972c4e": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "1d5ff3b2-0e58-4667-8111-c27ed1038aa7",
+        "model": "auto-smart"
+      },
+      "human_author": "Conrad Corbett <conrad.corbett@langchain.dev>"
+    },
+    "s_6c663044254e50": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "83206516-4237-4b5b-adc3-4d271165fc01",
+        "model": "auto-smart"
+      },
+      "human_author": "Conrad Corbett <conrad.corbett@langchain.dev>"
+    },
+    "s_792ec0cb47719f": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "3791b2f6-e218-426f-93a5-81fcbe1b7ae5",
+        "model": "auto-smart"
+      },
+      "human_author": "Conrad Corbett <conrad.corbett@langchain.dev>"
+    },
+    "s_9a6d59ea9402ec": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "d6f58b9b-8205-4dd7-b79d-0d6e49c69430",
+        "model": "auto-smart"
+      },
+      "human_author": "Conrad Corbett <conrad.corbett@langchain.dev>"
+    }
+  }
+}
