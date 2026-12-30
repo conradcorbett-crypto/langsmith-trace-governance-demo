@@ -1,220 +1,89 @@
-# Governed LangSmith Trace Debugger
+# One tool, two environments
 
-A customer demo of [LangSmith Tool Gateway](https://docs.langchain.com/langsmith/tool-gateway). The same open-source [Deep Agent](https://docs.langchain.com/oss/python/deepagents/overview), the same workspace tool kit, and the same prompt behave differently in **Local** and **Production** because a Tool Gateway **Block** policy is scoped to the Local agent environment.
+Run the same docs search from your laptop and from a hosted deployment. [LangSmith Tool Gateway](https://docs.langchain.com/langsmith/tool-gateway) blocks the call from **Local** and lets it through from **Production**. The code, query, and tool kit stay the same. Only the caller's environment and the policy that applies to it differ.
 
-**Use one dedicated US Cloud LangSmith workspace for everything, with synthetic traces only.**
+[LangSmith](https://smith.langchain.com) is where we register the agent, configure the policy, and inspect each call. **Studio** is the UI we'll use to run the demo. The agent is a one-step LangGraph workflow that calls a public documentation search tool over MCP (Model Context Protocol). There is no model, model API key, or sample data to set up.
 
----
+## Architecture
 
-## What you will show
-
-1. Register LangSmith’s Remote MCP server and create **one workspace** tool kit with `list_projects` and `fetch_runs`.
-2. Connect that server for the agent’s **Local** and **Production** environments, and bind a Local API key to the agent.
-3. Create a Tool Gateway **Block** policy on `list_projects` for `trace-governance-agent-dev · Local`.
-4. In local Studio, show that “List my LangSmith projects” is blocked, while investigating a seeded trace with `fetch_runs` still works.
-5. Deploy the same code to Production and show that the same list prompt succeeds—no kit or agent code change.
-
-### How a request flows
-
-```text
-Studio → Agent Server → Deep Agent → Tool Gateway kit → policy check → LangSmith Remote MCP
+```mermaid
+flowchart LR
+    subgraph LOCAL[Local development]
+        LS[Studio] --> LA[LangGraph on your laptop]
+    end
+    subgraph PROD[Production demo]
+        PS[Hosted Studio] --> PA[Same graph on LangSmith Agent Server]
+    end
+    subgraph CLOUD[One LangSmith Cloud workspace]
+        KIT[Tool Gateway: shared workspace kit] --> POLICY{Check caller and tool against policy}
+        POLICY -->|Local: matching block| BLOCK[Return blocked without calling the tool]
+    end
+    LA -->|Key bound to Local| KIT
+    PA -->|Runtime key bound to Production| KIT
+    POLICY -->|Production: no matching policy| DOCS[Public LangChain docs MCP server]
 ```
 
-| | Local Studio | Hosted Studio |
-| --- | --- | --- |
-| Runtime | `langgraph dev` on loopback (`127.0.0.1`) | LangSmith SaaS Agent Server |
-| Tool kit | One workspace kit (same UUID) | Same kit |
-| Gateway identity | API key bound to **Local** | Deployment runtime key bound to **Production** |
-| Remote MCP OAuth | Agent’s Local connected account | Agent’s Production connected account |
-| `list_projects` | Blocked by policy | Allowed |
-| Fixture project | `trace-governance-fixtures` | Same project |
+A **tool kit** packages tools at one endpoint. A **policy** decides whether a call can run. Both environments call the same tool through the same endpoint; Tool Gateway identifies the environment from the caller's key, not from the search query or an environment switch in Studio.
 
----
+## 1. Set up LangSmith once
 
-## Why one kit and environment policies?
+Use a dedicated **LangSmith US Cloud workspace** with Tool Gateway, Agent Registry, and hosted deployments enabled. You'll need permission to create an agent and deployment, and a workspace admin to set up the kit, policy, and Local key. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run the commands below from the repo root. uv can install Python 3.13 for you.
 
-Kits decide which tools the agent *sees*. Policies decide whether a *call* may run.
+1. In LangSmith, choose **+ New agent → Connect an existing agent**. Use `gateway-demo` for the agent ID. On its **Overview**, open **Settings → API keys** and create or bind a service key under **Local**. Save it for `.env`. A personal access token identifies a user, so it won't match this agent-environment rule.
+2. Go to **Tools → MCP servers** and add a **Workspace** server named exactly **Demo Docs**, with URL `https://docs.langchain.com/mcp` and authentication set to **Public**. No OAuth connection is needed.
+3. Go to **Tools → Tool kits** and create a **Workspace** kit called `gateway-demo` with only **Demo Docs → `search_docs_by_lang_chain`**. In the kit panel, verify the tool's call name is `demo_docs_search_docs_by_lang_chain`. Copy the kit UUID from between `/kits/` and `/mcp` in the kit URL. Also copy the demo workspace UUID from [workspace settings](https://docs.langchain.com/langsmith/create-account-api-key#configure-the-sdk) under **General**.
+4. Go to **Tools → Policies → Create policy**. Name it `block-local-docs-search`, set the effect to **Block**, scope it to this workspace, select **Agents → gateway-demo · Local**, and select the **Demo Docs** search tool. Make sure the policy is **On**. No policy should block or require approval for the Production call.
+5. In **Tools → Usage**, enable **Record tool call traces** so you can compare results.
 
-Using two kits (dev vs prod) hides tools from one environment. Using one kit and an agent-environment policy shows the real product feature: the same tool list, different enforcement, without redeploying the agent. Turn **Enforce** off on the Local policy and the previously blocked call runs immediately.
-
-**Limits of this demo**
-
-- A blocked tool still appears in the kit’s tool list.
-- An **Agents** policy matches calls made with an API key bound to that agent environment. A developer using a personal access token is a **User** caller and needs a separate Users policy for real enforcement.
-- Local vs Production here is policy and identity, not data isolation. Both environments can read the same synthetic fixture when the call is allowed.
-
----
-
-## What’s in this repository
-
-| File | Role |
-| --- | --- |
-| [`agent.py`](agent.py) | Builds the Deep Agent; loads Tool Gateway tools when the graph runs. |
-| [`tool_gateway.py`](tool_gateway.py) | Calls the kit MCP URL as the agent; reports blocks and missing agent connections. |
-| [`instructions.md`](instructions.md) | System prompt for the investigation workflow. |
-| [`seed_trace.py`](seed_trace.py) | Writes one synthetic failing trace into `trace-governance-fixtures`. |
-| [`langgraph.json`](langgraph.json) | Graph entrypoint for local `langgraph dev`. |
-| [`langgraph.production.json`](langgraph.production.json) | Same graph for Production deploy; reads `production.env`. |
-| [`.env.example`](.env.example) | Local env template (Local agent key + shared kit ID). |
-| [`production.env`](production.env) | Hosted non-secret env (workspace + kit IDs). Set `OPENAI_API_KEY` in the deployment secrets UI. |
-| [`test_demo.py`](test_demo.py) | Credential-free unit tests for the shared kit, blocks, and fixture shape. |
-
----
-
-## Prerequisites
-
-- A **dedicated** LangSmith US Cloud workspace used only for this demo (synthetic data).
-- [Python 3.13](https://www.python.org/downloads/) and [`uv`](https://docs.astral.sh/uv/).
-- An OpenAI API key for the default model (`openai:gpt-4.1-mini`), or another model via `TRACE_MODEL`.
-- Permission to create workspace MCP servers/kits, bind agent API keys, connect agent credentials, and create Tool Gateway policies.
-
----
-
-## Step 1: Platform setup (once)
-
-### 1.1 Register LangSmith Remote MCP
-
-1. In LangSmith, open **Tools → MCP servers** and add a **workspace** server (not personal).
-2. Set the URL to `https://api.smith.langchain.com/mcp`.
-3. Name it exactly **Trace Debugger** (names starting with `LangSmith` are reserved for built-ins) and choose **Automatic OAuth**.
-4. Have an authorized setup user **connect** so Tool Gateway can discover tools.
-
-The exact server name matters: kits expose tools as `trace_debugger_list_projects` and `trace_debugger_fetch_runs`. This repo only allows those two names.
-
-### 1.2 Create one workspace kit
-
-1. Create kit **`trace-debugger`** with tools `list_projects` and `fetch_runs` from **Trace Debugger**.
-2. Set who can use it to **Workspace** (required: agents cannot see personal kits).
-3. Open the kit and copy its UUID from the MCP URL (set `TRACE_TOOL_KIT_ID` to that UUID).
-
-### 1.3 Create the agent, bind a Local key, and connect both environments
-
-1. Create agent `trace-governance-agent-dev` if it does not exist (or reuse the one already used for Local).
-2. On the agent overview, open **API keys**. Under **Local**, create or bind a service key. Copy it into local `.env` as `LANGSMITH_API_KEY`.
-3. Under **Tools → MCP servers**, set **Connected as** to **Agent**, select `trace-governance-agent-dev`, and connect **Trace Debugger** for **Local** and for **Production**.
-
-An agent cannot complete OAuth itself. Without those connections, tool calls return `409`.
-
-### 1.4 Enable Usage and create the Local Block policy
-
-1. Under **Tools → Usage**, enable **Record tool call traces**.
-2. Create a Tool Gateway **Block** policy:
-   - **When a call matches:** Block
-   - **Enforce:** On
-   - **Applies to:** Agents → `trace-governance-agent-dev · Local`
-   - **Tools:** `list_projects` from Trace Debugger
-3. Leave Production with no matching block so `list_projects` is allowed there.
-
----
-
-## Step 2: Develop in local Studio
-
-### 2.1 Install and configure
+## 2. Run on your laptop: blocked
 
 ```sh
 uv sync --locked
 cp .env.example .env
 ```
 
-Fill in `.env`:
-
-| Variable | What to set |
-| --- | --- |
-| `LANGSMITH_ENDPOINT` | `https://api.smith.langchain.com` |
-| `LANGSMITH_WORKSPACE_ID` | Demo workspace UUID |
-| `LANGSMITH_TRACING` | `true` |
-| `LANGSMITH_AGENT_ID` | `trace-governance-agent-dev` |
-| `LANGSMITH_AGENT_ENVIRONMENT` | `local` — do **not** also set `LANGSMITH_PROJECT` |
-| `TRACE_TOOL_KIT_ID` | UUID of the **workspace** kit |
-| `TRACE_MODEL` | Default `openai:gpt-4.1-mini` |
-| `LANGSMITH_API_KEY` | Service key **bound to Local** (not a personal access token) |
-| `OPENAI_API_KEY` | Model key |
-
-### 2.2 Seed a synthetic failing trace
-
-```sh
-uv run --locked --env-file .env python seed_trace.py
-```
-
-The script prints the workspace, project name (`trace-governance-fixtures`), and **trace ID**. The fixture is a small support-agent run: `classify-request` succeeds, then `shipment-lookup` fails with a synthetic timeout at 250 ms.
-
-### 2.3 Start local Studio
+In `.env`, fill in `LANGSMITH_WORKSPACE_ID`, `TRACE_TOOL_KIT_ID`, and `LANGSMITH_API_KEY` (the **Local** service key). Leave `LANGSMITH_AGENT_ENVIRONMENT=local`. Then start the local server:
 
 ```sh
 uv run --locked langgraph dev --host 127.0.0.1
 ```
 
-Open the Studio URL printed in the terminal. Switch Studio’s environment control to **Local** when looking for agent traces.
+Open the Studio URL printed by the server and select the `gateway_demo` graph in **Graph mode**. In the input panel set `query` to `How do Tool Gateway policies work?` and click **Submit**. The `search_docs` node returns **Blocked by policy**. The graph made a real tool request, but Tool Gateway did not forward it.
 
-**Demo A — policy block**
-
-> List my LangSmith projects.
-
-**Expect:** The agent reports that Tool Gateway blocked `list_projects`. Usage shows **Blocked by policy** for the Local agent.
-
-**Demo B — investigation still works**
-
-> In project `trace-governance-fixtures`, investigate trace `<trace-id>`. Find the first failing child span, explain what the trace proves, and suggest a fix and verification step.
-
-**Expect:** The agent uses `fetch_runs`, finds `shipment-lookup`, and reports the failure. The Local block does not apply to `fetch_runs`.
-
----
-
-## Step 3: Deploy the same code to Production
-
-### 3.1 Production env file
-
-Edit [`production.env`](production.env): set `LANGSMITH_WORKSPACE_ID` and `TRACE_TOOL_KIT_ID` to the same values as local. Do **not** put `LANGSMITH_API_KEY`, `LANGSMITH_AGENT_ID`, or `LANGSMITH_AGENT_ENVIRONMENT` there—SaaS supplies the Production runtime key, and the deploy flags bind the agent environment.
-
-After the first successful deploy, add `OPENAI_API_KEY` (and optional `OPENAI_BASE_URL`) under the deployment’s secrets in LangSmith. Keep model keys out of git.
-
-### 3.2 Deploy
-
-Supply a deployer key in your shell:
+## 3. Deploy to LangSmith: allowed
 
 ```sh
-export LANGGRAPH_HOST_API_KEY=<personal-or-service-key-for-deploy>
+cp .env.production.example .env.production
+```
+
+In `.env.production`, fill in the **same** workspace and kit IDs. Don't copy the Local key. The deployment gets its own Production runtime key from LangSmith.
+
+Set `LANGGRAPH_HOST_API_KEY` in your shell to a key authorized to deploy to the demo workspace, separate from the Local key. If the deployer key is org-scoped, also set `LANGSMITH_TENANT_ID` to the demo workspace UUID to target that workspace.
+
+```sh
 uv run --locked langgraph deploy \
   --config langgraph.production.json \
-  --agent-id trace-governance-agent-dev \
+  --agent-id gateway-demo \
   --agent-environment production \
   --remote
 ```
 
-Requires `langgraph-cli` ≥ 0.4.32 (this repo pins `0.5.2` in the `dev` group). Confirm on the agent overview that the Agent Server appears under **Production**.
+In the agent's **Overview → Agent Server**, confirm the server is under **Production**. Open its Studio view and submit the **same** `query` on `gateway_demo`. The node returns **Allowed** and docs search results. Here, Production is an environment in the demo workspace, not access to your company's production systems.
 
-### 3.3 Run in Hosted Studio
+## 4. Confirm where the decision happened
 
-1. Open the deployment in Studio.
-2. Send the same prompt:
+In **Tools → Usage**, compare the two calls to the docs search tool: **Local** was blocked, while **Production** reached the docs server. To prove the policy is the only difference, turn it **Off**, rerun the Local query, and confirm that it succeeds without editing code or restarting. Turn it back **On** afterward.
 
-> List my LangSmith projects.
+This rule covers calls **through Tool Gateway** using the bound Local key. It doesn't govern direct internet access to the public docs server or calls authenticated as a different identity.
 
-**Expect:** The call succeeds. Usage shows the **Production** agent as the caller and the same kit. No Local block matched.
+If you see **Error** instead of **Blocked by policy**, verify the kit ID, workspace ID, and exposed tool name. If Local unexpectedly succeeds, check the key binding and policy in LangSmith. If both runs are blocked, check for broader policies that apply to the workspace or key.
 
----
+## Read or test the code
 
-## Step 4: Show the evidence
-
-1. Open **Tools → Usage** and compare the Local blocked `list_projects` call with the Production allowed call.
-2. Optional finale: turn **Enforce** off on the Local Block policy, retry “List my LangSmith projects” in local Studio, and show the call now runs with **no code change and no restart**.
-
----
-
-## Unit tests (no live credentials)
+[`agent.py`](agent.py) defines the one-step graph. [`tool_gateway.py`](tool_gateway.py) sends the MCP request to the workspace kit and displays the gateway's decision. Both runtime configs load the same graph from the same code.
 
 ```sh
 uv run --locked python -m unittest test_demo.py
 ```
 
-These tests cover the shared kit URL, absence of user-identity headers, block and missing-connection errors, graph topology, and the fixture shape. They do **not** replace the live walkthrough.
-
----
-
-## Security notes for this demo
-
-- Gateway Usage records store **metadata**, not tool arguments or results. Agent traces and Studio chat **can** contain retrieved data—keep the workspace restricted.
-- Both environments call Tool Gateway **as the agent**. Hosted Studio users share the agent’s Production connected account; this demo does not send per-user identity headers.
-- Keep `langgraph dev` on `127.0.0.1`. Anyone who can reach a local server that uses the Local agent key acts as that agent.
-- Never put the Local agent key into Production deploy secrets. The CLI skips `LANGSMITH_API_KEY` from env files; still use `.env.production` without it.
-- Synthetic data only. Do not point this demo at real production traces or credentials.
+The tests use mocked gateway responses and require no LangSmith credentials. The Studio walkthrough verifies the live policy. When finished, stop the local server and remove the hosted demo deployment, policy, and Local key if you no longer need them.

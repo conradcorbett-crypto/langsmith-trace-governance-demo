@@ -1,8 +1,8 @@
 {
   "$schema": "https://langgra.ph/schema.json",
   "dependencies": ["."],
-  "graphs": { "trace_debugger": "./agent.py:make_graph" },
+  "graphs": { "gateway_demo": "./agent.py:graph" },
   "python_version": "3.13",
   "api_version": "0.20.7",
-  "env": "production.env"
+  "env": ".env.production"
 }

@@ -1,19 +1,27 @@
-import os
-from pathlib import Path
+from typing import TypedDict
 
-from deepagents import create_deep_agent
-from langgraph_sdk.runtime import ServerRuntime
+from langgraph.graph import END, START, StateGraph
 
-from tool_gateway import gateway_tools
-
-INSTRUCTIONS = Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
+from tool_gateway import GatewayError, SearchResult, search_docs
 
 
-async def make_graph(runtime: ServerRuntime):
-    tools = await gateway_tools() if runtime.execution_runtime else []
-    return create_deep_agent(
-        model=os.environ.get("TRACE_MODEL", "openai:gpt-4.1-mini"),
-        tools=tools,
-        system_prompt=INSTRUCTIONS,
-        name="trace_debugger",
-    )
+class SearchInput(TypedDict):
+    query: str
+
+
+class SearchState(SearchInput, SearchResult):
+    pass
+
+
+async def search(state: SearchInput) -> SearchResult:
+    try:
+        return await search_docs(state["query"])
+    except GatewayError as exc:
+        return {"outcome": "Error", "result": str(exc)}
+
+
+builder = StateGraph(SearchState, input_schema=SearchInput, output_schema=SearchResult)
+builder.add_node("search_docs", search)
+builder.add_edge(START, "search_docs")
+builder.add_edge("search_docs", END)
+graph = builder.compile()

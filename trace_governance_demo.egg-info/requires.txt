@@ -1,6 +1,0 @@
-deepagents==0.7.53
-httpx==0.29.0
-langchain-core==1.9.6
-langchain-openai==1.8.5
-langgraph-sdk==0.4.17
-langsmith==0.16.12
